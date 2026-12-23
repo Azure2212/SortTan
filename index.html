@@ -42,6 +42,12 @@
   td.same { color:var(--mute); }
   #status { margin-top:12px; font-size:14px; } #status.err { color:var(--err); } #status.ok { color:var(--ok); }
   .spacer { flex:1; }
+  h3 { font-size:14px; margin:16px 0 4px; }
+  .cams { margin-top:14px; border:1px solid var(--line); border-radius:8px; padding:4px 12px 12px; }
+  .cam { display:grid; grid-template-columns: minmax(0,1fr) 70px 250px 110px; gap:8px; align-items:center; padding:5px 0; border-bottom:1px solid var(--line); font-size:13px; }
+  .cam:last-child { border-bottom:0; }
+  .cam .cn { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+  .cam input { width:100%; font-size:13px; padding:5px 8px; } .cam input.bad { border-color:var(--err); background:#fef3f2; }
   a { color:var(--accent); }
 </style>
 </head>
@@ -56,16 +62,17 @@
   </header>
 
   <div id="cfgBanner" class="banner err" hidden>Chưa cấu hình <b>CLIENT_ID</b> trong index.html. Xem README.md, mục "Cấu hình Google".</div>
+  <div id="permBanner" class="banner warn" hidden></div>
 
   <section id="s1" class="card off">
-    <h2>1. Thư mục làm việc trong Drive của bạn</h2>
+    <h2>1. Thư mục làm việc trên Drive</h2>
     <div class="row">
       <select id="folderSel"></select>
       <button id="btnNewFolder">+ Thư mục mới</button>
       <button id="btnRefresh">Làm mới</button>
       <a id="openDrive" target="_blank" rel="noopener">Mở trên Drive</a>
     </div>
-    <p class="note">Thư mục nằm trong Google Drive của chính bạn (dung lượng tính vào Drive của bạn). Trang chỉ thấy file do chính nó upload, không đụng tới file khác. Mọi thao tác chỉ tác động lên thư mục đang chọn, nên tạo một thư mục riêng cho mỗi đợt ảnh.</p>
+    <p class="note">Cả nhóm chọn <b>cùng một thư mục</b> cho một buổi chụp: mỗi người upload ảnh của máy mình vào đó, rồi sort chung. Mọi thao tác chỉ tác động lên thư mục đang chọn, nên tạo một thư mục riêng cho mỗi buổi để không đổi nhầm tên file cũ. File bạn upload thuộc tài khoản của bạn và tính vào dung lượng Drive của bạn.</p>
   </section>
 
   <section id="s2" class="card off">
@@ -96,13 +103,24 @@
       <button id="btnUndo">Hoàn tác</button>
       <button id="btnApply" class="primary" disabled>ĐỔI TÊN</button>
     </div>
+    <div id="cams" class="cams" hidden></div>
     <div class="tablewrap">
       <table>
-        <thead><tr><th>Tên cũ</th><th>Thời gian chụp</th><th>Tên mới</th><th>Nguồn giờ</th></tr></thead>
+        <thead><tr><th>Tên cũ</th><th>Thời gian chụp</th><th>Tên mới</th><th>Máy</th><th>Nguồn giờ</th></tr></thead>
         <tbody id="tbody"></tbody>
       </table>
     </div>
     <div id="status"></div>
+  </section>
+
+  <section id="s4" class="card off">
+    <h2>4. Tải ảnh về</h2>
+    <div class="row">
+      <button id="btnZip" class="primary" disabled>Tải zip về máy</button>
+      <button id="btnZipStop" hidden>Dừng</button>
+      <a id="openDrive2" target="_blank" rel="noopener">Hoặc mở thư mục trên Drive rồi bấm Download</a>
+    </div>
+    <p class="note">Zip chứa các file với <b>tên hiện tại</b> trên Drive, nên hãy bấm ĐỔI TÊN trước. Trang ghi zip thẳng xuống ổ đĩa (không nén, không chiếm RAM), chỉ chạy trên Chrome/Edge máy tính. Với zip lớn hơn 4 GB, nếu Archive Utility của Mac không mở được thì dùng The Unarchiver hoặc Keka.</p>
   </section>
 </main>
 
@@ -112,11 +130,11 @@
 /* ============ CẤU HÌNH ============ */
 const CONFIG = {
   CLIENT_ID: "PASTE_CLIENT_ID_HERE.apps.googleusercontent.com", // xem README.md
-  APP_FOLDER_NAME: "SortTan RAW"                                 // thư mục tự tạo trong Drive của từng người dùng
+  ROOT_FOLDER_ID: "1WnoQZI6rSM12cJ2u2ejLEaLA8zaPjRA2"           // thư mục Drive gốc
 };
 /* ================================== */
 
-const { LOG, HEAD_BYTES, isRaw, isWanted, captureTime, groupItems, makePlan, fmtTime } = RawCore;
+const { LOG, OFFSETS, HEAD_BYTES, isWanted, hasExif, captureTime, groupItems, makePlan, fmtTime, parseOffset, fmtOffset, dosDateTime, ZipWriter } = RawCore;
 const FILES = "https://www.googleapis.com/drive/v3/files";
 const SA = "supportsAllDrives=true";
 const CHUNK = 16 * 1024 * 1024; // phải là bội số của 256 KiB
@@ -125,7 +143,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fmtSize = (b) => b >= 1e9 ? (b / 1e9).toFixed(2) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " KB";
 
-const S = { root: null, cur: null, curName: "", files: [], times: new Map(), items: [], plan: [], logId: null, queue: [], busy: 0, scanId: 0, uploading: false };
+const S = { root: null, cur: null, curName: "", files: [], times: new Map(), items: [], plan: [], logId: null, offId: null, offsets: {}, queue: [], busy: 0, scanId: 0, uploading: false, zipAbort: false };
 
 /* ---------- trạng thái chung ---------- */
 function setStatus(msg, kind) { const el = $("status"); el.textContent = msg || ""; el.className = kind || ""; }
@@ -136,6 +154,7 @@ function refreshButtons() {
   $("btnClearQ").disabled = !(idle && S.queue.length);
   $("btnApply").disabled = !(idle && S.plan.some((r) => r.old !== r.new));
   $("btnUndo").disabled = !idle;
+  $("btnZip").disabled = !(idle && S.files.length);
   $("btnNewFolder").disabled = !idle; $("btnRefresh").disabled = !idle; $("folderSel").disabled = !idle;
 }
 async function busy(fn) {
@@ -151,7 +170,7 @@ function gsiReady() {
   if (!CONFIG.CLIENT_ID || CONFIG.CLIENT_ID.startsWith("PASTE_")) { $("cfgBanner").hidden = false; return; }
   tokenClient = google.accounts.oauth2.initTokenClient({
     client_id: CONFIG.CLIENT_ID,
-    scope: "https://www.googleapis.com/auth/drive.file", // chỉ thấy file do chính app này tạo
+    scope: "https://www.googleapis.com/auth/drive",
     callback: (r) => {
       const w = waiter; waiter = null;
       if (r.error) { w && w.rej(new Error("Đăng nhập thất bại: " + r.error)); return; }
@@ -204,13 +223,12 @@ async function pool(items, n, fn) {
 
 /* ---------- thư mục ---------- */
 async function loadFolders(keepId) {
-  if (!S.root) { // thư mục gốc của app trong Drive của người dùng: tìm, chưa có thì tạo
-    const FOLDER = "application/vnd.google-apps.folder";
-    const found = await listAll(`name='${CONFIG.APP_FOLDER_NAME}' and mimeType='${FOLDER}' and 'root' in parents and trashed=false`, "id,name");
-    S.root = found[0] || await (await api(`${FILES}?fields=id,name&${SA}`, { method: "POST", headers: jsonHdr,
-      body: JSON.stringify({ name: CONFIG.APP_FOLDER_NAME, mimeType: FOLDER }) })).json();
-  }
-  const root = S.root;
+  const root = await (await api(`${FILES}/${CONFIG.ROOT_FOLDER_ID}?fields=id,name,capabilities(canAddChildren,canEdit)&${SA}`)).json();
+  S.root = root;
+  const pb = $("permBanner");
+  if (!root.capabilities || !root.capabilities.canAddChildren) {
+    pb.hidden = false; pb.textContent = "Tài khoản này chưa có quyền chỉnh sửa thư mục trên Drive. Nhờ chủ thư mục chia sẻ lại ở quyền Người chỉnh sửa (Editor).";
+  } else pb.hidden = true;
   const subs = (await listAll(`'${root.id}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`, "id,name"))
     .sort((a, b) => a.name.localeCompare(b.name, "vi"));
   const sel = $("folderSel");
@@ -221,7 +239,7 @@ async function loadFolders(keepId) {
 async function onFolderChange() {
   const sel = $("folderSel");
   S.cur = sel.value; S.curName = sel.options[sel.selectedIndex].text;
-  $("openDrive").href = "https://drive.google.com/drive/folders/" + S.cur;
+  $("openDrive").href = $("openDrive2").href = "https://drive.google.com/drive/folders/" + S.cur;
   await scanFolder();
 }
 async function newFolder() {
@@ -246,16 +264,19 @@ async function readHead(id) {
 async function scanFolder() {
   const id = ++S.scanId;
   S.files = []; S.items = []; S.plan = []; renderTable(); setStatus("Đang đọc danh sách file...");
-  const all = await listAll(`'${S.cur}' in parents and mimeType!='application/vnd.google-apps.folder' and trashed=false`, "id,name,size,modifiedTime,appProperties");
+  const all = await listAll(`'${S.cur}' in parents and mimeType!='application/vnd.google-apps.folder' and trashed=false`, "id,name,size,modifiedTime,appProperties,owners(displayName)");
   if (id !== S.scanId) return;
-  const logF = all.find((f) => f.name === LOG);
+  const logF = all.find((f) => f.name === LOG), offF = all.find((f) => f.name === OFFSETS);
   S.logId = logF ? logF.id : null;
-  S.files = all.filter((f) => isWanted(f.name));
-  const raws = S.files.filter((f) => isRaw(f.name));
+  S.offId = offF ? offF.id : null;
+  S.files = all.filter((f) => isWanted(f.name)).map((f) => ({ ...f, uploader: (f.owners && f.owners[0] && f.owners[0].displayName) || "" }));
+  const off = S.offId ? await readJson(S.offId, {}) : {};
+  S.offsets = off && typeof off === "object" && !Array.isArray(off) ? off : {};
+  if (id !== S.scanId) return;
   const need = [];
-  for (const f of raws) {
+  for (const f of S.files.filter((x) => hasExif(x.name))) {
     const ap = f.appProperties || {};
-    if (ap.cap && /^\d+$/.test(ap.cap)) S.times.set(f.id, { us: Number(ap.cap), src: ap.src === "E" ? "EXIF" : "Ngày sửa file" });
+    if (ap.cap && /^\d+$/.test(ap.cap)) S.times.set(f.id, { us: Number(ap.cap), src: ap.src === "E" ? "EXIF" : "Ngày sửa file", cam: ap.cam || "" });
     else if (!S.times.has(f.id)) need.push(f);
   }
   let n = 0;
@@ -268,12 +289,13 @@ async function scanFolder() {
   });
   if (id !== S.scanId) return;
   S.items = groupItems(S.files, S.times);
+  renderCams();
   preview();
 }
 
 /* ---------- xem trước & bảng ---------- */
 function preview() {
-  const r = makePlan(S.items, { name: $("name").value, start: $("start").value, timeOnly: $("timeOnly").checked });
+  const r = makePlan(S.items, { name: $("name").value, start: $("start").value, timeOnly: $("timeOnly").checked, offsets: S.offsets });
   if (r.error) { S.plan = []; renderTable(); setStatus(r.error, "err"); refreshButtons(); return; }
   S.plan = r.rows; renderTable();
   setStatus(S.files.length ? `${r.count} ảnh RAW, ${r.rows.length} file sẽ đổi tên` : "Thư mục này chưa có file RAW");
@@ -281,25 +303,49 @@ function preview() {
 }
 function renderTable() {
   $("tbody").innerHTML = S.plan.map((r) =>
-    `<tr><td>${esc(r.old)}</td><td>${fmtTime(r.us)}</td><td class="${r.old === r.new ? "same" : ""}">${esc(r.new)}</td><td>${esc(r.src)}</td></tr>`).join("");
+    `<tr><td>${esc(r.old)}</td><td>${fmtTime(r.us)}</td><td class="${r.old === r.new ? "same" : ""}">${esc(r.new)}</td><td>${esc(r.cam)}</td><td>${esc(r.src)}</td></tr>`).join("");
+}
+function renderCams() {
+  const g = new Map();
+  for (const it of S.items) {
+    const c = g.get(it.cam) || { n: 0, lo: Infinity, hi: -Infinity };
+    c.n++; c.lo = Math.min(c.lo, it.us); c.hi = Math.max(c.hi, it.us); g.set(it.cam, c);
+  }
+  const box = $("cams");
+  box.hidden = !g.size;
+  if (!g.size) { box.innerHTML = ""; return; }
+  box.innerHTML = `<h3>Máy ảnh trong thư mục</h3>
+    <p class="note">Đồng hồ các máy thường lệch nhau. Nếu máy B chạy chậm hơn máy A 2 phút 10 giây thì nhập <b>+2:10</b> cho máy B (giờ này được <b>cộng thêm</b> vào giờ chụp của máy đó trước khi sort). Dạng nhập: <code>+2:10</code> (phút:giây), <code>-1:00:00</code> (giờ:phút:giây), <code>+130</code> (giây). Độ lệch được lưu trong thư mục, cả nhóm dùng chung.</p>` +
+    [...g.entries()].map(([cam, c]) => `<div class="cam"><span class="cn" title="${esc(cam)}">${esc(cam)}</span><span>${c.n} ảnh</span><span>${fmtTime(c.lo)} → ${fmtTime(c.hi)}</span><input type="text" data-cam="${esc(cam)}" placeholder="+0:00" value="${esc(fmtOffset(S.offsets[cam]))}"></div>`).join("");
+  for (const inp of box.querySelectorAll("input")) {
+    inp.addEventListener("input", () => {
+      const v = parseOffset(inp.value);
+      inp.classList.toggle("bad", Number.isNaN(v));
+      if (Number.isNaN(v)) return;
+      if (v) S.offsets[inp.dataset.cam] = v; else delete S.offsets[inp.dataset.cam];
+      preview();
+    });
+    inp.addEventListener("change", () => { if (!inp.classList.contains("bad")) saveJson(OFFSETS, "offId", S.offsets).catch((e) => setStatus("Không lưu được độ lệch giờ: " + e.message, "err")); });
+  }
 }
 
 /* ---------- nhật ký đổi tên (lưu trong thư mục, như bản Python) ---------- */
-async function readLog() {
-  if (!S.logId) return [];
-  try { const h = await (await api(`${FILES}/${S.logId}?alt=media&${SA}`)).json(); return Array.isArray(h) ? h : []; } catch (_) { return []; }
+async function readJson(id, dflt) {
+  try { return await (await api(`${FILES}/${id}?alt=media&${SA}`)).json(); } catch (_) { return dflt; }
 }
-async function writeLog(hist) {
-  const text = JSON.stringify(hist);
-  if (S.logId) {
-    await api(`https://www.googleapis.com/upload/drive/v3/files/${S.logId}?uploadType=media&${SA}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: text });
+async function saveJson(name, idProp, data) { // idProp: "logId" | "offId"
+  const text = JSON.stringify(data);
+  if (S[idProp]) {
+    await api(`https://www.googleapis.com/upload/drive/v3/files/${S[idProp]}?uploadType=media&${SA}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: text });
     return;
   }
   const b = "rs" + Math.random().toString(36).slice(2);
-  const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: LOG, parents: [S.cur], mimeType: "application/json" })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${text}\r\n--${b}--`;
+  const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: [S.cur], mimeType: "application/json" })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${text}\r\n--${b}--`;
   const j = await (await api(`https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id&${SA}`, { method: "POST", headers: { "Content-Type": "multipart/related; boundary=" + b }, body })).json();
-  S.logId = j.id;
+  S[idProp] = j.id;
 }
+const readLog = async () => { const h = S.logId ? await readJson(S.logId, []) : []; return Array.isArray(h) ? h : []; };
+const writeLog = (hist) => saveJson(LOG, "logId", hist);
 
 /* ---------- đổi tên / hoàn tác ---------- */
 const renameOne = (id, name) => api(`${FILES}/${id}?fields=id&${SA}`, { method: "PATCH", headers: jsonHdr, body: JSON.stringify({ name }) });
@@ -386,9 +432,10 @@ class Restart extends Error {}
 async function uploadSession(q) {
   const f = q.file;
   const meta = { name: f.name, parents: [S.cur], modifiedTime: new Date(f.lastModified).toISOString(), appProperties: { mt: String(f.lastModified) } };
-  if (isRaw(f.name)) { // đọc giờ chụp ngay trên máy, lưu vào Drive để khỏi phải tải lại
+  if (hasExif(f.name)) { // đọc giờ chụp + tên máy ngay trên máy, lưu vào Drive để khỏi phải tải lại
     const t = captureTime(new Uint8Array(await f.slice(0, HEAD_BYTES).arrayBuffer()), f.lastModified);
     meta.appProperties.cap = String(t.us); meta.appProperties.src = t.src === "EXIF" ? "E" : "M";
+    if (t.cam) meta.appProperties.cam = t.cam;
   }
   const init = await api(`https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id&${SA}`,
     { method: "POST", headers: { ...jsonHdr, "X-Upload-Content-Length": String(f.size) }, body: JSON.stringify(meta) });
@@ -439,16 +486,61 @@ async function startUpload() {
 }
 window.addEventListener("beforeunload", (e) => { if (S.uploading) { e.preventDefault(); e.returnValue = ""; } });
 
+/* ---------- tải zip (ghi streaming xuống ổ đĩa) ---------- */
+async function* driveChunks(f, onBytes) {
+  const r = await api(`${FILES}/${f.id}?alt=media&${SA}`);
+  const rd = r.body.getReader();
+  for (;;) {
+    if (S.zipAbort) { rd.cancel().catch(() => {}); throw new Error("Đã dừng"); }
+    const { done, value } = await rd.read();
+    if (done) break;
+    onBytes(value.length);
+    yield value;
+  }
+}
+async function downloadZip() {
+  if (!window.showSaveFilePicker) { setStatus("Trình duyệt này không ghi zip trực tiếp được. Hãy dùng Chrome/Edge, hoặc mở thư mục trên Drive rồi bấm Download.", "err"); return; }
+  const list = S.files.slice().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  if (!list.length) return;
+  let handle;
+  try { // phải gọi ngay trong lúc bấm nút
+    handle = await window.showSaveFilePicker({ suggestedName: S.curName.replace(/[\\/:*?"<>|]/g, "_").replace(/ \(thư mục gốc\)$/, "") + ".zip", types: [{ description: "ZIP", accept: { "application/zip": [".zip"] } }] });
+  } catch (_) { return; } // người dùng hủy
+  S.zipAbort = false; $("btnZipStop").hidden = false;
+  await busy(async () => {
+    const wr = await handle.createWritable();
+    const zip = new ZipWriter((u8) => wr.write(u8));
+    const total = list.reduce((n, f) => n + Number(f.size || 0), 0);
+    let done = 0, last = 0; const used = new Set();
+    const tick = (n) => { done += n; const now = Date.now(); if (now - last > 250) { last = now; setStatus(`Đang ghi zip... ${fmtSize(done)} / ${fmtSize(total)} (${Math.round(done / Math.max(1, total) * 100)}%)`); } };
+    try {
+      for (const f of list) {
+        let name = f.name;
+        for (let k = 2; used.has(name.toLowerCase()); k++) { const e = RawCore.extOf(f.name); name = `${RawCore.stemOf(f.name)} (${k})${e}`; }
+        used.add(name.toLowerCase());
+        const t = S.times.get(f.id);
+        await zip.addFile(name, Number(f.size || 0), dosDateTime(t ? t.us : (Date.parse(f.modifiedTime) || Date.now()) * 1000), driveChunks(f, tick));
+      }
+      await zip.finish();
+      await wr.close();
+      setStatus(`Đã lưu zip (${list.length} file, ${fmtSize(total)}).`, "ok");
+    } catch (e) {
+      try { await wr.abort(); } catch (_) {}
+      throw e;
+    }
+  });
+  $("btnZipStop").hidden = true;
+}
+
 /* ---------- nối giao diện ---------- */
 $("btnLogin").onclick = async () => {
   if (!tokenClient) { $("cfgBanner").hidden = false; return; }
   try {
     await requestToken("select_account");
-    S.root = null; S.times.clear(); S.logId = null;
     const me = await (await api("https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress)")).json();
     $("who").textContent = "Đã đăng nhập: " + (me.user.displayName || me.user.emailAddress);
     $("btnLogin").textContent = "Đổi tài khoản";
-    for (const s of ["s1", "s2", "s3"]) $(s).classList.remove("off");
+    for (const s of ["s1", "s2", "s3", "s4"]) $(s).classList.remove("off");
     await busy(() => loadFolders());
   } catch (e) { setStatus("Lỗi: " + e.message, "err"); }
 };
@@ -459,6 +551,8 @@ for (const id of ["name", "start"]) $(id).addEventListener("input", preview);
 $("timeOnly").addEventListener("change", preview);
 $("btnApply").onclick = applyRename;
 $("btnUndo").onclick = undoRename;
+$("btnZip").onclick = downloadZip;
+$("btnZipStop").onclick = () => { S.zipAbort = true; };
 $("btnPickFiles").onclick = () => $("pickFiles").click();
 $("btnPickDir").onclick = () => $("pickDir").click();
 for (const id of ["pickFiles", "pickDir"]) $(id).onchange = (e) => { addFiles([...e.target.files]); e.target.value = ""; };
