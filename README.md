@@ -1,5 +1,7 @@
 # Sắp xếp & đổi tên ảnh RAW cho buổi chụp nhiều máy
 
+> **Có hai cách dùng.** **App máy tính** (Windows/Mac, không cần mạng, không cần Google Cloud): xem [desktop/README.md](desktop/README.md). **Trang web** (upload thẳng lên Google Drive, cần tạo Client ID Google Cloud): phần còn lại của tài liệu này.
+
 Một buổi chụp có nhiều thợ, mỗi người một máy; ảnh đổ chung vào một thư mục nên bị lộn xộn.
 Trang này cho cả nhóm upload vào **một thư mục Google Drive chung**, sắp xếp mọi ảnh theo giờ chụp
 (xen kẽ đúng giữa các máy), đổi tên `Tên_0001, Tên_0002...`, rồi tải zip về.

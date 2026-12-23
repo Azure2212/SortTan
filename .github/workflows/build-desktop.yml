@@ -1,0 +1,64 @@
+name: Build desktop app
+
+# Chạy mỗi khi push lên main (để kiểm tra build) và khi đẩy tag dạng v0.1.0 (để tạo bản phát hành có link tải).
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false   # một nền tảng lỗi không làm hỏng các nền tảng còn lại
+      matrix:
+        include:
+          - os: windows-latest
+            asset: SapXepRAW-windows
+          - os: macos-14          # Apple Silicon (M1/M2/M3/M4)
+            asset: SapXepRAW-mac-AppleSilicon
+          - os: macos-15-intel    # Mac chip Intel
+            asset: SapXepRAW-mac-Intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install PyInstaller
+        run: python -m pip install pyinstaller
+      - name: Run core tests
+        run: python desktop/selftest.py
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name SapXepRAW --paths desktop desktop/app.py
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist/SapXepRAW.exe -DestinationPath "${{ matrix.asset }}.zip"
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: pyinstaller --noconfirm --clean --windowed --name SapXepRAW --paths desktop desktop/app.py
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: ditto -c -k --sequesterRsrc --keepParent dist/SapXepRAW.app "${{ matrix.asset }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: assets/*.zip
+          generate_release_notes: true
