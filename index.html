@@ -56,17 +56,16 @@
   </header>
 
   <div id="cfgBanner" class="banner err" hidden>Chưa cấu hình <b>CLIENT_ID</b> trong index.html. Xem README.md, mục "Cấu hình Google".</div>
-  <div id="permBanner" class="banner warn" hidden></div>
 
   <section id="s1" class="card off">
-    <h2>1. Thư mục làm việc trên Drive</h2>
+    <h2>1. Thư mục làm việc trong Drive của bạn</h2>
     <div class="row">
       <select id="folderSel"></select>
       <button id="btnNewFolder">+ Thư mục mới</button>
       <button id="btnRefresh">Làm mới</button>
       <a id="openDrive" target="_blank" rel="noopener">Mở trên Drive</a>
     </div>
-    <p class="note">Mọi thao tác bên dưới chỉ tác động lên thư mục đang chọn. Nên tạo một thư mục riêng cho mỗi đợt ảnh để không đổi nhầm tên file cũ.</p>
+    <p class="note">Thư mục nằm trong Google Drive của chính bạn (dung lượng tính vào Drive của bạn). Trang chỉ thấy file do chính nó upload, không đụng tới file khác. Mọi thao tác chỉ tác động lên thư mục đang chọn, nên tạo một thư mục riêng cho mỗi đợt ảnh.</p>
   </section>
 
   <section id="s2" class="card off">
@@ -113,7 +112,7 @@
 /* ============ CẤU HÌNH ============ */
 const CONFIG = {
   CLIENT_ID: "PASTE_CLIENT_ID_HERE.apps.googleusercontent.com", // xem README.md
-  ROOT_FOLDER_ID: "1WnoQZI6rSM12cJ2u2ejLEaLA8zaPjRA2"           // thư mục Drive gốc
+  APP_FOLDER_NAME: "SortTan RAW"                                 // thư mục tự tạo trong Drive của từng người dùng
 };
 /* ================================== */
 
@@ -152,7 +151,7 @@ function gsiReady() {
   if (!CONFIG.CLIENT_ID || CONFIG.CLIENT_ID.startsWith("PASTE_")) { $("cfgBanner").hidden = false; return; }
   tokenClient = google.accounts.oauth2.initTokenClient({
     client_id: CONFIG.CLIENT_ID,
-    scope: "https://www.googleapis.com/auth/drive",
+    scope: "https://www.googleapis.com/auth/drive.file", // chỉ thấy file do chính app này tạo
     callback: (r) => {
       const w = waiter; waiter = null;
       if (r.error) { w && w.rej(new Error("Đăng nhập thất bại: " + r.error)); return; }
@@ -205,12 +204,13 @@ async function pool(items, n, fn) {
 
 /* ---------- thư mục ---------- */
 async function loadFolders(keepId) {
-  const root = await (await api(`${FILES}/${CONFIG.ROOT_FOLDER_ID}?fields=id,name,capabilities(canAddChildren,canEdit)&${SA}`)).json();
-  S.root = root;
-  const pb = $("permBanner");
-  if (!root.capabilities || !root.capabilities.canAddChildren) {
-    pb.hidden = false; pb.textContent = "Tài khoản này chưa có quyền chỉnh sửa thư mục trên Drive. Nhờ chủ thư mục chia sẻ lại ở quyền Người chỉnh sửa (Editor).";
-  } else pb.hidden = true;
+  if (!S.root) { // thư mục gốc của app trong Drive của người dùng: tìm, chưa có thì tạo
+    const FOLDER = "application/vnd.google-apps.folder";
+    const found = await listAll(`name='${CONFIG.APP_FOLDER_NAME}' and mimeType='${FOLDER}' and 'root' in parents and trashed=false`, "id,name");
+    S.root = found[0] || await (await api(`${FILES}?fields=id,name&${SA}`, { method: "POST", headers: jsonHdr,
+      body: JSON.stringify({ name: CONFIG.APP_FOLDER_NAME, mimeType: FOLDER }) })).json();
+  }
+  const root = S.root;
   const subs = (await listAll(`'${root.id}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`, "id,name"))
     .sort((a, b) => a.name.localeCompare(b.name, "vi"));
   const sel = $("folderSel");
@@ -444,6 +444,7 @@ $("btnLogin").onclick = async () => {
   if (!tokenClient) { $("cfgBanner").hidden = false; return; }
   try {
     await requestToken("select_account");
+    S.root = null; S.times.clear(); S.logId = null;
     const me = await (await api("https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress)")).json();
     $("who").textContent = "Đã đăng nhập: " + (me.user.displayName || me.user.emailAddress);
     $("btnLogin").textContent = "Đổi tài khoản";
