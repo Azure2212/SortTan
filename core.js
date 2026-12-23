@@ -41,8 +41,9 @@
     return ms;
   }
 
-  // Đọc DateTimeOriginal (+ phần lẻ giây) và hãng/dòng/số seri máy từ một khối TIFF/EXIF bắt đầu tại `base`.
-  function tiffInfo(d, base) {
+  // Đọc các thẻ cần thiết từ một khối TIFF/EXIF bắt đầu tại `base`:
+  // giờ chụp (0x9003), lẻ giây (0x9291), hãng/dòng máy (0x010F/0x0110), số seri (0xA431).
+  function readTags(d, base) {
     const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
     const le = d[base] === 0x49 && d[base + 1] === 0x49; // "II"
     const u16 = (o) => dv.getUint16(o, le);
@@ -64,27 +65,36 @@
         const tag = u16(q), n = u32(q + 4);
         if (tag === 0x8769 && todo.length === 1) {
           todo.push(u32(q + 8));
-        } else if (tag === 0x9003 || tag === 0x9291) {
-          tags[tag] = ascii(n <= 4 ? q + 8 : base + u32(q + 8), n, true);
-        } else if ((tag === 0x010f || tag === 0x0110) && k === 0 || tag === 0xa431 && k > 0) {
-          try { tags[tag] = ascii(n <= 4 ? q + 8 : base + u32(q + 8), n, false); } catch (_) { /* thông tin máy chỉ là phụ */ }
+        } else if (tag === 0x9003 || tag === 0x9291 || tag === 0x010f || tag === 0x0110 || tag === 0xa431) {
+          if (tags[tag] !== undefined) continue;
+          try { tags[tag] = ascii(n <= 4 ? q + 8 : base + u32(q + 8), n, tag === 0x9003 || tag === 0x9291); } catch (_) { /* thẻ hỏng: bỏ thẻ này, không bỏ cả khối */ }
         }
       }
     }
-    const ms = parseDT(tags[0x9003]);
-    const sub = tags[0x9291] || "";
-    const micro = /^\d+$/.test(sub) ? parseInt(sub.slice(0, 6).padEnd(6, "0"), 10) : 0;
+    return tags;
+  }
+  function camName(tags) {
     const make = (tags[0x010f] || "").trim(), model = (tags[0x0110] || "").trim();
-    // nhiều hãng ghi tên hãng lặp trong dòng máy ("Canon Canon EOS R5"), bỏ phần lặp
-    const firstWord = make.split(/\s+/)[0].toLowerCase(); // "NIKON CORPORATION" + "NIKON Z 8" -> "NIKON Z 8"
-    const camName = firstWord && model.toLowerCase().startsWith(firstWord) ? model : (make + " " + model).trim();
+    // nhiều hãng ghi tên hãng lặp trong dòng máy ("Canon Canon EOS R5", "NIKON CORPORATION" + "NIKON Z 8"), bỏ phần lặp
+    const firstWord = make.split(/\s+/)[0].toLowerCase();
+    const name = firstWord && model.toLowerCase().startsWith(firstWord) ? model : (make + " " + model).trim();
     const serial = (tags[0xa431] || "").replace(/^0+/, "");
-    return { us: ms * 1000 + micro, cam: (camName + (serial ? " #" + serial : "")).slice(0, 90) };
+    return (name + (serial ? " #" + serial : "")).slice(0, 90);
+  }
+  function blockTime(tags) { // us, hoặc null nếu khối không có/hỏng giờ chụp
+    try {
+      const ms = parseDT(tags[0x9003]);
+      const sub = tags[0x9291] || "";
+      return ms * 1000 + (/^\d+$/.test(sub) ? parseInt(sub.slice(0, 6).padEnd(6, "0"), 10) : 0);
+    } catch (_) { return null; }
   }
 
   // d: Uint8Array (tối đa 4 MB đầu của file). fallbackMs: ngày sửa file (ms, giờ thật).
   // Trả về { us, src, cam } với src = "EXIF" | "Ngày sửa file".
+  // Khối đầu tiên có giờ hợp lệ thắng. Tên máy lấy từ khối đầu tiên có hãng/dòng máy: file CR3 của Canon
+  // để hãng/dòng máy và giờ chụp ở hai khối TIFF khác nhau.
   function captureTime(d, fallbackMs) {
+    let us = null, cam = "";
     for (let i = 0; i + 4 <= d.length; i++) {
       const a = d[i], b = d[i + 1], c = d[i + 2], e = d[i + 3];
       const hit =
@@ -93,19 +103,25 @@
         (a === 0x49 && b === 0x49 && c === 0x52 && e === 0x4f) || // IIRO
         (a === 0x49 && b === 0x49 && c === 0x52 && e === 0x53) || // IIRS
         (a === 0x49 && b === 0x49 && c === 0x55 && e === 0);      // IIU\0
-      if (hit) {
-        try { const r = tiffInfo(d, i); return { us: r.us, src: "EXIF", cam: r.cam }; } catch (_) { /* thử khối kế tiếp */ }
-      }
+      if (!hit) continue;
+      let tags;
+      try { tags = readTags(d, i); } catch (_) { continue; }
+      if (us === null) us = blockTime(tags);
+      if (!cam) cam = camName(tags);
+      if (us !== null && cam) break;
     }
+    if (us !== null) return { us, src: "EXIF", cam };
     let text = "";
     for (let i = 0; i < d.length; i += 65536) {
       text += String.fromCharCode.apply(null, d.subarray(i, Math.min(i + 65536, d.length)));
     }
     const m = /(?:19|20)\d\d:\d\d:\d\d \d\d:\d\d:\d\d/.exec(text);
     if (m) {
-      try { return { us: parseDT(m[0]) * 1000, src: "EXIF", cam: "" }; } catch (_) { /* rơi xuống ngày sửa */ }
+      try { return { us: parseDT(m[0]) * 1000, src: "EXIF", cam }; } catch (_) { /* rơi xuống ngày sửa */ }
     }
-    return mtimeTime(fallbackMs);
+    const f = mtimeTime(fallbackMs);
+    f.cam = cam;
+    return f;
   }
 
   function mtimeTime(ms) {

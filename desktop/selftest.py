@@ -35,14 +35,25 @@ def tiff(dt, make, model, serial, endian="<", sub=None):
     def ent(tag, typ, n, val):
         nonlocal p
         struct.pack_into(E + "HHII", b, p, tag, typ, n, val); p += 12
-    ent(0x010F, 2, len(strs[0]), offs[0]); ent(0x0110, 2, len(strs[1]), offs[1]); ent(0x8769, 4, 1, 50)
+
+    def sent(tag, i):  # chuoi ngan hon hoac bang 4 byte thi ghi thang vao o gia tri (dung chuan EXIF)
+        if len(strs[i]) <= 4:
+            struct.pack_into(E + "HHI", b, p, tag, 2, len(strs[i])); b[p + 8:p + 8 + len(strs[i])] = strs[i]
+            nonlocal_p(12)
+        else:
+            ent(tag, 2, len(strs[i]), offs[i])
+
+    def nonlocal_p(n):
+        nonlocal p
+        p += n
+    sent(0x010F, 0); sent(0x0110, 1); ent(0x8769, 4, 1, 50)
     struct.pack_into(E + "I", b, p, 0)
     struct.pack_into(E + "H", b, 50, n_exif)
     p = 52
-    ent(0x9003, 2, len(strs[2]), offs[2])
+    sent(0x9003, 2)
     if sub is not None:
-        ent(0x9291, 2, len(strs[4]), offs[4])
-    ent(0xA431, 2, len(strs[3]), offs[3])
+        sent(0x9291, 4)
+    sent(0xA431, 3)
     struct.pack_into(E + "I", b, p, 0)
     for s, of in zip(strs, offs):
         b[of:of + len(s)] = s
@@ -62,6 +73,10 @@ ok(src == "EXIF" and t.year == 2020, "khoi hong -> roi xuong tim chuoi ngay gio"
 t, src, cam = rc.capture_info(b"khong co gi ca" * 10, 1700000000)
 ok(src == "Ngay sua file" or src.startswith("Ng"), "khong co EXIF -> dung ngay sua file")
 ok(rc.capture_info(A("2024:02:30 01:02:03"), 1700000000)[1] != "EXIF", "ngay khong ton tai bi tu choi")
+# kieu CR3 cua Canon: hang/dong may (CMT1) va gio chup (CMT2) nam o hai khoi TIFF khac nhau
+cr3 = b"ftypcrx " + tiff("0000:00:00 00:00:00", "Canon", "Canon EOS R6", "") + b"\0" * 64 + tiff("2026:12:20 02:02:16", "", "", "", "<", "380")
+t, src, cam = rc.capture_info(cr3, 0)
+ok(src == "EXIF" and cam == "Canon EOS R6" and (t.hour, t.minute, t.second, t.microsecond) == (2, 2, 16, 380000), f"kieu CR3: gio o khoi sau, ten may o khoi truoc -> {cam} {t}")
 
 # 2) ghep file, hai may, JPG trung ten
 with tempfile.TemporaryDirectory() as tmp:

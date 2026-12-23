@@ -25,8 +25,8 @@ def has_exif(name): return is_wanted(name) and not is_xmp(name)
 
 
 # ---------------------------------------------------------------- đọc EXIF
-def tiff_info(d, base):
-    """Đọc giờ chụp (+ phần lẻ giây) và hãng/dòng/số seri máy từ một khối TIFF/EXIF."""
+def read_tags(d, base):
+    """Đọc các thẻ cần thiết từ một khối TIFF/EXIF: giờ chụp (0x9003), lẻ giây (0x9291), hãng/dòng máy (0x010F/0x0110), số seri (0xA431)."""
     e = "<" if d[base:base + 2] == b"II" else ">"
     u = lambda f, o: struct.unpack_from(e + f, d, o)[0]
 
@@ -43,40 +43,58 @@ def tiff_info(d, base):
             at = q + 8 if n <= 4 else base + u("I", q + 8)
             if tag == 0x8769 and len(todo) == 1:
                 todo.append(u("I", q + 8))
-            elif tag in (0x9003, 0x9291):
-                tags[tag] = ascii_at(at, n, True)
-            elif (tag in (0x010F, 0x0110) and k == 0) or (tag == 0xA431 and k > 0):
+            elif tag in (0x9003, 0x9291, 0x010F, 0x0110, 0xA431):
                 try:
-                    tags[tag] = ascii_at(at, n, False)
+                    tags.setdefault(tag, ascii_at(at, n, tag in (0x9003, 0x9291)))
                 except Exception:
-                    pass
+                    pass  # thẻ hỏng: bỏ qua thẻ này, không bỏ cả khối
         k += 1
-    t = datetime.strptime(tags[0x9003], "%Y:%m:%d %H:%M:%S")
-    sub = tags.get(0x9291, "")
-    if sub.isdigit():
-        t = t.replace(microsecond=int(sub[:6].ljust(6, "0")))
+    return tags
+
+
+def cam_name(tags):
     make, model = tags.get(0x010F, ""), tags.get(0x0110, "")
     first = make.split()[0].lower() if make.split() else ""
     name = model if first and model.lower().startswith(first) else (make + " " + model).strip()
     serial = tags.get(0xA431, "").lstrip("0")
-    return t, (name + (" #" + serial if serial else ""))[:90]
+    return (name + (" #" + serial if serial else ""))[:90]
+
+
+def block_time(tags):
+    """Giờ chụp từ tags của một khối, hoặc None nếu khối không có/hỏng."""
+    try:
+        t = datetime.strptime(tags[0x9003], "%Y:%m:%d %H:%M:%S")
+    except (KeyError, ValueError):
+        return None
+    sub = tags.get(0x9291, "")
+    return t.replace(microsecond=int(sub[:6].ljust(6, "0"))) if sub.isdigit() else t
 
 
 def capture_info(data, fallback_ts):
-    """data: tối đa 4 MB đầu của file. Trả về (thời gian, nguồn, tên máy)."""
+    """data: tối đa 4 MB đầu của file. Trả về (thời gian, nguồn, tên máy).
+    Khối đầu tiên có giờ hợp lệ thắng. Tên máy lấy từ khối đầu tiên có hãng/dòng máy: file CR3 của Canon để
+    hãng/dòng máy (CMT1) và giờ chụp (CMT2) ở hai khối TIFF khác nhau."""
+    t, cam = None, ""
     for m in re.finditer(rb"II\*\0|MM\0\*|IIRO|IIRS|IIU\0", data):
         try:
-            t, cam = tiff_info(data, m.start())
-            return t, "EXIF", cam
+            tags = read_tags(data, m.start())
         except Exception:
-            pass
+            continue
+        if t is None:
+            t = block_time(tags)
+        if not cam:
+            cam = cam_name(tags)
+        if t is not None and cam:
+            break
+    if t is not None:
+        return t, "EXIF", cam
     m = re.search(rb"(?:19|20)\d\d:\d\d:\d\d \d\d:\d\d:\d\d", data)
     if m:
         try:
-            return datetime.strptime(m.group().decode(), "%Y:%m:%d %H:%M:%S"), "EXIF", ""
+            return datetime.strptime(m.group().decode(), "%Y:%m:%d %H:%M:%S"), "EXIF", cam
         except ValueError:
             pass
-    return datetime.fromtimestamp(fallback_ts), "Ngày sửa file", ""
+    return datetime.fromtimestamp(fallback_ts), "Ngày sửa file", cam
 
 
 def exiftool_infos(paths):
