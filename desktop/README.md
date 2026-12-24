@@ -21,8 +21,11 @@ Không biết Mac chip gì: bấm biểu tượng quả táo ở góc trái trê
 App chưa có chữ ký trả phí của Microsoft/Apple, nên lần đầu mở hệ điều hành sẽ cảnh báo. Chỉ cần làm một lần:
 
 - **Windows**: giải nén, chạy `SapXepRAW.exe`. Nếu hiện "Windows protected your PC": bấm **More info → Run anyway**.
-- **Mac**: giải nén, kéo `SapXepRAW.app` vào thư mục Applications. **Bấm chuột phải vào app → Open → Open** (đừng double-click lần đầu).
-  Nếu Mac báo app "bị hỏng" hoặc không cho mở, mở Terminal và chạy: `xattr -cr /Applications/SapXepRAW.app` rồi mở lại.
+- **Mac**: giải nén, kéo `SapXepRAW.app` vào thư mục Applications. Mở lần đầu bằng **chuột phải vào app → Open → Open** (đừng double-click lần đầu).
+  Nếu không có nút Open (macOS mới): vào **System Settings → Privacy & Security**, kéo xuống mục Security, bấm **Open Anyway** cạnh dòng "SapXepRAW was blocked", nhập mật khẩu Mac.
+  Nếu Mac báo app "bị hỏng", mở Terminal và chạy: `xattr -cr /Applications/SapXepRAW.app` rồi mở lại.
+
+Có sẵn bản hướng dẫn từng bước cho người dùng cuối (HTML, có ảnh chụp màn hình) kèm theo các file zip.
 
 ## Cách dùng cho buổi chụp nhiều máy
 
