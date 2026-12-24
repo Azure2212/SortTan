@@ -1,6 +1,8 @@
 # Sắp xếp & đổi tên ảnh RAW cho buổi chụp nhiều máy
 
-> **Có hai cách dùng.** **App máy tính** (Windows/Mac, không cần mạng, không cần Google Cloud): xem [desktop/README.md](desktop/README.md). **Trang web** (upload thẳng lên Google Drive, cần tạo Client ID Google Cloud): phần còn lại của tài liệu này.
+> **Có hai cách dùng.** **App máy tính** (Windows/Mac, không cần mạng, không cần Google Cloud): xem [desktop/README.md](desktop/README.md). **Trang web upload lên Google Drive** (cần tạo Client ID Google Cloud, chưa cấu hình): nằm ở `/app/`, mô tả ở phần còn lại của tài liệu này.
+>
+> Trang chủ của website <https://azure2212.github.io/SortTan/> là bản hướng dẫn dùng app máy tính, có link tải các file zip.
 
 Một buổi chụp có nhiều thợ, mỗi người một máy; ảnh đổ chung vào một thư mục nên bị lộn xộn.
 Trang này cho cả nhóm upload vào **một thư mục Google Drive chung**, sắp xếp mọi ảnh theo giờ chụp
@@ -8,8 +10,8 @@ Trang này cho cả nhóm upload vào **một thư mục Google Drive chung**, s
 
 Trang web tĩnh trên GitHub Pages, chạy hoàn toàn trong trình duyệt, không có server.
 
-- `index.html`: giao diện, upload lên Drive, đổi tên trên Drive, tải zip
-- `core.js`: đọc giờ chụp + tên máy từ EXIF, ghép file, sắp xếp, đặt tên, ghi zip (port từ `sap_xep_raw_mac.py`)
+- `app/index.html`: giao diện, upload lên Drive, đổi tên trên Drive, tải zip
+- `app/core.js`: đọc giờ chụp + tên máy từ EXIF, ghép file, sắp xếp, đặt tên, ghi zip (port từ `sap_xep_raw_mac.py`)
 
 ## Cách dùng (cho cả nhóm)
 
@@ -42,7 +44,7 @@ Trang web tĩnh trên GitHub Pages, chạy hoàn toàn trong trình duyệt, kh�
    - **Authorized JavaScript origins**: `https://azure2212.github.io` (chỉ origin, không `/SortTan`, không `/` cuối).
      Thử trên máy thì thêm `http://localhost:8000`.
    - Để trống Redirect URIs. Copy **Client ID**.
-7. Dán Client ID vào `CONFIG.CLIENT_ID` đầu phần `<script>` trong `index.html`, commit, push.
+7. Dán Client ID vào `CONFIG.CLIENT_ID` đầu phần `<script>` trong `app/index.html`, commit, push.
    (Client ID công khai được. Trang không dùng Client secret, **đừng** đưa nó vào repo.)
 8. **Chia sẻ thư mục Drive** (`CONFIG.ROOT_FOLDER_ID`) cho từng thợ chụp ở quyền **Người chỉnh sửa (Editor)**, đúng email đã thêm ở bước 5.
    Link "ai có link" chỉ-xem thì chưa upload được.
@@ -54,9 +56,9 @@ Không bấm "Publish app": scope `drive` thuộc loại "restricted", Google s�
 ## Đưa lên GitHub Pages
 
 Repo: <https://github.com/Azure2212/SortTan>. **Settings → Pages → Deploy from a branch → `main` / root**.
-Trang ở `https://azure2212.github.io/SortTan/`.
+Trang chủ (`index.html`) là bản hướng dẫn app máy tính. Trang web upload nằm ở `https://azure2212.github.io/SortTan/app/` (file `app/index.html` và `app/core.js`).
 
-Thử trên máy: `python -m http.server 8000` trong thư mục này, mở <http://localhost:8000>
+Thử trên máy: `python -m http.server 8000` trong thư mục này, mở <http://localhost:8000/app/>
 (không double-click `index.html`: đăng nhập Google không chạy với `file://`).
 
 ## Lưu ý
